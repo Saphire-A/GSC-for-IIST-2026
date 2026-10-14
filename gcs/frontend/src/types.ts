@@ -58,9 +58,20 @@ export interface Heartbeat {
   loss_pct:     number
 }
 
-export type ServerMessage = TelemetryPacket | Heartbeat
+/** Ground-station GPS from LoRa #GS: lines or browser (simulator only) */
+export interface GsUpdate {
+  type:   'gs_update'
+  lat:    number
+  lon:    number
+  alt:    number | null
+  sats:   number | null
+  source: 'lora' | 'browser' | 'none'
+  fix:    boolean
+}
 
-/** One point in the rolling time-series charts */
+export type ServerMessage = TelemetryPacket | Heartbeat | GsUpdate
+
+/** One point in the rolling time-series charts / flight track */
 export interface ChartPoint {
   t:        number   // t_ms
   lat:      number   // degrees
@@ -72,6 +83,7 @@ export interface ChartPoint {
   az:       number
   rssi:     number
   batt:     number
+  state:    number   // mission state 0–4
 }
 
 // ── GCS configuration (from /api/config) ─────────────────────
@@ -123,10 +135,22 @@ export const DEFAULT_CONFIG: GcsConfig = {
   },
 }
 
+/** Ground station position */
+export interface GroundStationPosition {
+  lat: number
+  lon: number
+  alt?: number | null
+  sats?: number | null
+  source: 'lora' | 'browser' | 'manual'
+}
+
+export type RuntimeMode = 'simulator' | 'hardware' | 'replay'
+
 /** Everything the UI needs, assembled by useTelemetry */
 export interface TelemetryState {
   latest:      TelemetryPacket | null
-  history:     ChartPoint[]          // last HISTORY_LEN points
+  history:     ChartPoint[]          // last HISTORY_LEN points (charts)
+  flightPath:  ChartPoint[]          // full flight, GPS-valid only (map)
   link_ok:     boolean
   age_s:       number                // seconds since last packet
   packets_rx:  number
@@ -135,4 +159,8 @@ export interface TelemetryState {
   loss_pct:    number
   connected:   boolean               // WebSocket open
   config:      GcsConfig             // thresholds from /api/config
+  groundStation: GroundStationPosition | null
+  mode:        RuntimeMode           // simulator | hardware | replay
+  paused:      boolean               // display frozen — data still received
+  togglePause: () => void            // flip paused state
 }

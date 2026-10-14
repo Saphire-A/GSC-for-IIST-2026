@@ -1,24 +1,37 @@
 /** @type {import('tailwindcss').Config} */
 export default {
-  content: [
-    "./index.html",
-    "./src/**/*.{js,ts,jsx,tsx}",
-  ],
+  content: ["./index.html", "./src/**/*.{js,ts,jsx,tsx}"],
   theme: {
     extend: {
       colors: {
-        // CanSat brand palette — dark cockpit feel
-        surface:  '#0f1117',
-        panel:    '#1a1d27',
-        border:   '#2a2d3a',
-        accent:   '#3b82f6',   // blue-500
-        success:  '#22c55e',   // green-500
-        warning:  '#f59e0b',   // amber-500
-        danger:   '#ef4444',   // red-500
-        muted:    '#6b7280',   // gray-500
+        // ── 3-tone base palette ───────────────────────────────
+        // #000000 black  →  #96705B taupe  →  #FFEEDB cream
+        base:    '#000000',   // absolute black
+        bg:      '#0A0604',   // near-black page bg
+        panel:   '#0F0906',   // panel bg
+        card:    '#160C07',   // card bg
+        card2:   '#1E1109',   // inset card
+        border:  '#3D2A1E',   // dark taupe border (50% of #96705B darkened)
+        hover:   '#96705B',   // taupe — hover/active border
+
+        // ── Text ──────────────────────────────────────────────
+        text:    '#FFEEDB',   // cream — primary text
+        sub:     '#C9A88E',   // mid taupe — secondary text
+        dim:     '#96705B',   // taupe — muted/placeholder
+
+        // ── Accent = cream on dark ────────────────────────────
+        amber:   '#FFEEDB',   // cream highlight (replaces amber)
+        taupe:   '#96705B',   // taupe accent
+
+        // ── Semantic status (unchanged) ───────────────────────
+        green:   '#39C86A',
+        cyan:    '#28A9E8',
+        purple:  '#8B6BB8',
+        red:     '#D9534F',
       },
       fontFamily: {
-        mono: ['JetBrains Mono', 'Fira Code', 'Consolas', 'monospace'],
+        sans: ['Inter', 'system-ui', 'sans-serif'],
+        mono: ['JetBrains Mono', 'Consolas', 'monospace'],
       },
     },
   },

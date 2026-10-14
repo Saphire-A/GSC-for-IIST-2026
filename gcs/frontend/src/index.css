@@ -1,25 +1,125 @@
-/* maplibre-gl baseline — must come before everything else */
 @import 'maplibre-gl/dist/maplibre-gl.css';
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
-/* Dark cockpit baseline */
+/*
+ * ── CanSat GCS — 3-Tone Palette ──────────────────────────────
+ *
+ *  #000000  pure black  — structural foundation
+ *  #96705B  taupe       — borders, muted text, secondary elements
+ *  #FFEEDB  cream       — primary text, highlights, accent
+ *
+ *  Structure (black → near-black steps)
+ *  #000000  base    — absolute black
+ *  #0A0604  bg      — page background
+ *  #0F0906  panel   — panels / sidebars
+ *  #160C07  card    — card background
+ *  #1E1109  card2   — inset / nested card
+ *  #3D2A1E  border  — dark taupe border
+ *  #96705B  hover   — taupe hover border
+ *
+ *  Text
+ *  #FFEEDB  text    — cream primary
+ *  #C9A88E  sub     — mid taupe secondary
+ *  #96705B  dim     — taupe muted
+ *
+ *  Semantic (unchanged)
+ *  #39C86A  green   — healthy / LINK OK
+ *  #28A9E8  cyan    — navigation / descent
+ *  #8B6BB8  purple  — accel Z
+ *  #D9534F  red     — fault / warning
+ */
+
+:root {
+  --base:    #000000;
+  --bg:      #0A0604;
+  --panel:   #0F0906;
+  --card:    #160C07;
+  --card2:   #1E1109;
+  --border:  #3D2A1E;
+  --hover:   #96705B;
+
+  --text:    #FFEEDB;
+  --sub:     #C9A88E;
+  --dim:     #96705B;
+
+  /* cream is the accent */
+  --amber:   #FFEEDB;
+  --taupe:   #96705B;
+
+  --green:   #39C86A;
+  --cyan:    #28A9E8;
+  --purple:  #8B6BB8;
+  --red:     #D9534F;
+
+  /* legacy aliases */
+  --orange:      #FFEEDB;
+  --orange-glow: rgba(255,238,219,0.12);
+  --success:     #39C86A;
+  --warning:     #FFEEDB;
+  --danger:      #D9534F;
+}
+
 @layer base {
-  html {
-    background-color: #0f1117;
-    color: #f9fafb;
+  html, body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
+    height: 100%;
+    overflow: hidden;
   }
+  * { box-sizing: border-box; }
+  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  ::-webkit-scrollbar-track  { background: var(--base); }
+  ::-webkit-scrollbar-thumb  { background: var(--border); border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--hover); }
+}
 
-  * {
-    box-sizing: border-box;
-  }
+.bg-bg    { background: var(--bg); }
+.bg-card  { background: var(--card); }
+.bg-card2 { background: var(--card2); }
 
-  /* Thin scrollbars */
-  ::-webkit-scrollbar { width: 6px; height: 6px; }
-  ::-webkit-scrollbar-track { background: #0f1117; }
-  ::-webkit-scrollbar-thumb { background: #2a2d3a; border-radius: 3px; }
-  ::-webkit-scrollbar-thumb:hover { background: #3b82f6; }
+/* Accent tag — left-edge strip: taupe → transparent */
+.accent-tag {
+  width: 4px;
+  min-height: 100%;
+  background: linear-gradient(to bottom, #FFEEDB, rgba(150,112,91,0.3));
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.card-graph {
+  border: 1px solid var(--border);
+  background: var(--card);
+  border-radius: 6px;
+  transition: border-color 0.15s;
+}
+.card-graph:hover { border-color: var(--hover); }
+
+/* legacy */
+.card-orange { border: 1px solid var(--border); background: var(--card); border-radius: 6px; }
+.card-orange:hover { border-color: var(--hover); }
+
+.state-active {
+  border: 1.5px solid #FFEEDB !important;
+  box-shadow: 0 0 10px rgba(255,238,219,0.12);
+}
+
+.amber-glow  { box-shadow: 0 0 12px rgba(255,238,219,0.15); }
+.orange-glow { box-shadow: 0 0 12px rgba(255,238,219,0.15); }
+.green-glow  { box-shadow: 0 0 10px rgba(57,200,106,0.20); }
+.cyan-glow   { box-shadow: 0 0 10px rgba(40,169,232,0.20); }
+
+.header-panel {
+  background: linear-gradient(90deg, var(--card2) 0%, var(--card) 100%);
+}
+.header-coffee { background: linear-gradient(90deg, var(--card2) 0%, var(--card) 100%); }
+
+input:focus {
+  outline: none;
+  border-color: #96705B !important;
+  box-shadow: 0 0 0 2px rgba(150,112,91,0.2);
 }

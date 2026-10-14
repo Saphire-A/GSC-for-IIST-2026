@@ -41,6 +41,14 @@ class LinkState:
 
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
+    def reset_seq(self):
+        """Call before a simulator restart to avoid false packet-loss warnings."""
+        with self._lock:
+            self.last_seq    = -1
+            self.packets_rx   = 0
+            self.packets_bad  = 0
+            self.packets_lost = 0
+
     def update(self, pkt: Optional[Packet], bad: bool = False):
         with self._lock:
             self.last_rx_time = time.monotonic()
@@ -125,12 +133,13 @@ class SerialReader(threading.Thread):
         log_dir:    str           = "logs",
     ):
         super().__init__(daemon=True, name="SerialReader")
-        self._port       = port
-        self._baud       = baud
-        self._queue      = pkt_queue  if pkt_queue  is not None else queue.Queue(maxsize=256)
-        self._state      = link_state if link_state is not None else LinkState()
-        self._logger     = raw_logger if raw_logger is not None else RawLogger(log_dir)
-        self._stop_event = threading.Event()
+        self._port        = port
+        self._baud        = baud
+        self._queue       = pkt_queue  if pkt_queue  is not None else queue.Queue(maxsize=256)
+        self._state       = link_state if link_state is not None else LinkState()
+        self._logger      = raw_logger if raw_logger is not None else RawLogger(log_dir)
+        self._stop_event  = threading.Event()
+        self._gs_callback = None   # optional callable(line) for #GS: sideband lines
 
     # ── Public API ───────────────────────────────────────────
     @property
@@ -191,6 +200,9 @@ class SerialReader(threading.Thread):
                 # Skip informational lines from the bridge
                 if line.startswith("#"):
                     log.info("Bridge: %s", line)
+                    # Pass GS sideband lines to optional callback
+                    if self._gs_callback and line.startswith("#GS"):
+                        self._gs_callback(line)
                     continue
 
                 # ① Log raw BEFORE decoding

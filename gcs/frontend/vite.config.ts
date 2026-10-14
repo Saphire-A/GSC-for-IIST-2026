@@ -3,10 +3,14 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   plugins: [react()],
-  // In dev mode, proxy WebSocket and API calls to the Python backend
+  // Dev: proxy API + WebSocket to the Python backend (python server.py)
   server: {
     port: 5173,
     proxy: {
+      '/api': {
+        target: 'http://localhost:8000',
+        changeOrigin: true,
+      },
       '/ws': {
         target: 'ws://localhost:8000',
         ws: true,

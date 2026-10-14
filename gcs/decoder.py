@@ -65,7 +65,7 @@ class Packet:
     alt_baro: float = 0.0       # metres
     alt_gps:  float = 0.0       # metres
     velocity: float = 0.0       # m/s
-    ax:       float = 0.0       # m/s²  (1 mg = 0.00981 m/s²)
+    ax:       float = 0.0       # g  (wire units are mg; decoder divides by 1000)
     ay:       float = 0.0
     az:       float = 0.0
     gx:       float = 0.0       # °/s

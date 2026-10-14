@@ -1,8 +1,8 @@
 """
 simulate.py — CanSat flight simulator with fault injection.
 
-All flight parameters come from config.py defaults and are
-overridable via CLI arguments. Nothing is hardcoded here.
+All flight parameters come from config.py defaults and are overridable
+via CLI arguments. Nothing is hardcoded here.
 
 Usage
 -----
@@ -27,90 +27,78 @@ import sys
 import time
 
 import config
-from decoder import encode_packet, PACKET_LEN
+from decoder import encode_packet
 
 
 # ── Flight model ──────────────────────────────────────────────
+def enu_to_latlon(east: float, north: float, lat0: float, lon0: float) -> tuple[float, float]:
+    """Convert ENU coordinates (meters) to latitude/longitude."""
+    R = 6371000
+    lat = lat0 + math.degrees(north / R)
+    lon = lon0 + math.degrees(east / (R * math.cos(math.radians(lat0))))
+    return lat, lon
+
+
 def flight_profile(
-    apogee_m:      float,
-    ascent_rate:   float,
-    descent_rate:  float,
-    lat0:          float,
-    lon0:          float,
-    wind_lat:      float,
-    wind_lon:      float,
-    hz:            float,
+    apogee_m: float, ascent_rate: float, descent_rate: float,
+    lat0: float, lon0: float, wind_lat: float, wind_lon: float, hz: float,
 ):
     """
     Generator yielding one telemetry step dict per tick.
 
-    Phase 0  0–2 s      : PAD — sitting still
-    Phase 1  2–t_apex s : ASCENT at ascent_rate m/s
-    Phase 2  one tick   : APOGEE
-    Phase 3  t_apex–end : DESCENT at descent_rate m/s
-    Phase 4  final tick : LANDED
+    Phase 0: PAD · Phase 1: ASCENT (vertical) · Phase 2: APOGEE
+    Phase 3: DESCENT (ballistic w/ wind) · Phase 4: LANDED
     """
-    dt          = 1.0 / hz
-    ascent_time = apogee_m / ascent_rate   # seconds to reach apogee
-    descent_time = apogee_m / descent_rate
-    pad_time    = 2.0
-    apogee_hold = 0.5                      # seconds to hold at apogee
-    total       = pad_time + ascent_time + apogee_hold + descent_time + 1.0
+    dt = 1.0 / hz
+    pad_time, apogee_hold = 2.0, 0.5
+    ascent_t = apogee_m / ascent_rate
+    descent_t = apogee_m / descent_rate
+    total = pad_time + ascent_t + apogee_hold + descent_t + 1.0
+
+    t_asc = pad_time
+    t_ape = t_asc + ascent_t
+    t_des = t_ape + apogee_hold
+    t_land = t_des + descent_t
+
+    east = north = 0.0          # ENU position
+    d_e_vel = d_n_vel = 0.0     # descent horizontal velocity
+    drag = 0.15                 # wind-coupling factor
 
     t = 0.0
-    t_ascent_start  = pad_time
-    t_apogee_start  = t_ascent_start + ascent_time
-    t_descent_start = t_apogee_start + apogee_hold
-
     while t <= total:
-        if t < t_ascent_start:
-            state = 0                      # PAD
-            alt   = 0.0
-            vel   = 0.0
-            ax, ay, az = 0.0, 0.0, -1.0
-
-        elif t < t_apogee_start:
-            state  = 1                     # ASCENT
-            frac   = (t - t_ascent_start) / ascent_time
-            alt    = apogee_m * frac
-            vel    = -ascent_rate          # negative = upward
-            ax     = 0.0
-            ay     = random.uniform(-0.05, 0.05)
-            az     = -1.5                  # launch G-force
-
-        elif t < t_descent_start:
-            state = 2                      # APOGEE
-            alt   = apogee_m
-            vel   = 0.0
+        if t < t_asc or t >= t_land:                    # PAD / LANDED
+            state = 0 if t < t_asc else 4
+            alt = vel = 0.0
             ax = ay = 0.0
             az = -1.0
+        elif t < t_ape:                                 # ASCENT — perfectly vertical
+            state = 1
+            alt = apogee_m * (t - t_asc) / ascent_t
+            vel = -ascent_rate
+            east = north = 0.0
+            ax = ay = 0.0
+            az = -1.5
+        elif t < t_des:                                 # APOGEE — release point
+            state, alt, vel = 2, apogee_m, 0.0
+            ax = ay = 0.0
+            az = -1.0
+            d_e_vel = d_n_vel = 0.0                     # start descent at zero velocity
+        else:                                           # DESCENT — chute at terminal vel
+            state = 3
+            alt = max(0.0, apogee_m - descent_rate * (t - t_des))
+            vel = descent_rate
+            e_acc = (wind_lon - d_e_vel) * drag
+            n_acc = (wind_lat - d_n_vel) * drag
+            d_e_vel += e_acc * dt
+            d_n_vel += n_acc * dt
+            east  += d_e_vel * dt
+            north += d_n_vel * dt
+            ax, ay, az = e_acc, n_acc, -1.0             # near 1g — chute absorbs gravity
 
-        elif alt > 0.0:
-            state  = 3                     # DESCENT
-            elapsed = t - t_descent_start
-            alt    = max(0.0, apogee_m - descent_rate * elapsed)
-            vel    = descent_rate + random.uniform(-0.2, 0.2)
-            ax     = random.gauss(0, 0.03)
-            ay     = random.gauss(0, 0.03)
-            az     = -0.95 + random.gauss(0, 0.02)
-
-        else:
-            state = 4                      # LANDED
-            alt   = 0.0
-            vel   = 0.0
-            ax, ay, az = 0.0, 0.0, -1.0
-
-        elapsed_drift = max(0.0, t - t_descent_start)
+        lat, lon = enu_to_latlon(east, north, lat0, lon0)
         yield {
-            "t":     t,
-            "alt":   alt,
-            "vel":   vel,
-            "lat":   lat0 + wind_lat * elapsed_drift,
-            "lon":   lon0 + wind_lon * elapsed_drift,
-            "ax":    ax,
-            "ay":    ay,
-            "az":    az,
-            "state": state,
+            "t": t, "alt": alt, "vel": vel, "lat": lat, "lon": lon,
+            "ax": ax, "ay": ay, "az": az, "state": state,
         }
         t += dt
 
@@ -121,180 +109,121 @@ def maybe_corrupt(line: str) -> str:
     if not line.startswith("$"):
         return line
     hex_part, rest = line[1:].split(",", 1)
-    raw = bytearray(bytes.fromhex(hex_part))
-    idx = random.randrange(len(raw))
-    raw[idx] ^= (1 << random.randrange(8))
-    return "$" + raw.hex().upper() + "," + rest
+    raw = bytearray.fromhex(hex_part)
+    raw[random.randrange(len(raw))] ^= 1 << random.randrange(8)
+    return f"${raw.hex().upper()},{rest}"
 
 
 # ── CLI ───────────────────────────────────────────────────────
+# (flag, type, config attr, help — {d} = default value)
+_PROFILE_ARGS = [
+    ("--lat",          float, "SIM_LAT0",               "launch latitude (default {d})"),
+    ("--lon",          float, "SIM_LON0",               "launch longitude (default {d})"),
+    ("--apogee",       float, "SIM_APOGEE_M",           "apogee altitude m (default {d})"),
+    ("--ascent-rate",  float, "SIM_ASCENT_RATE_MS",     "ascent rate m/s (default {d})"),
+    ("--descent-rate", float, "SIM_DESCENT_RATE_MS",    "descent rate m/s (default {d})"),
+    ("--wind-lat",     float, "SIM_WIND_DRIFT_LAT",     "northward drift rate m/s during descent"),
+    ("--wind-lon",     float, "SIM_WIND_DRIFT_LON",     "eastward drift rate m/s during descent"),
+    ("--batt-start",   float, "SIM_BATT_START_V",       "initial battery voltage V (default {d})"),
+    ("--batt-drain",   float, "SIM_BATT_DRAIN_PER_PKT", "V drained per packet"),
+    ("--pressure-sl",  float, "SIM_PRESSURE_SL_PA",     "sea-level pressure Pa (default {d})"),
+    ("--temp-sl",      float, "SIM_TEMP_SL_C",          "surface temperature °C (default {d})"),
+    ("--temp-lapse",   float, "SIM_TEMP_LAPSE",         "temperature lapse rate °C/m"),
+    ("--hum-sl",       int,   "SIM_HUM_SL",             "surface humidity %%"),
+    ("--hum-lapse",    float, "SIM_HUM_LAPSE",          "humidity lapse %%/m"),
+    ("--gas-min",      int,   "SIM_GAS_ADC_MIN",        "gas ADC min"),
+    ("--gas-max",      int,   "SIM_GAS_ADC_MAX",        "gas ADC max"),
+]
+
+
 def make_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="CanSat flight simulator")
-
-    # Launch site
-    ap.add_argument("--lat",           type=float, default=config.SIM_LAT0,
-                    help=f"launch latitude  (default {config.SIM_LAT0})")
-    ap.add_argument("--lon",           type=float, default=config.SIM_LON0,
-                    help=f"launch longitude (default {config.SIM_LON0})")
-
-    # Flight profile
-    ap.add_argument("--apogee",        type=float, default=config.SIM_APOGEE_M,
-                    help=f"apogee altitude m (default {config.SIM_APOGEE_M})")
-    ap.add_argument("--ascent-rate",   type=float, default=config.SIM_ASCENT_RATE_MS,
-                    dest="ascent_rate",
-                    help=f"ascent rate m/s (default {config.SIM_ASCENT_RATE_MS})")
-    ap.add_argument("--descent-rate",  type=float, default=config.SIM_DESCENT_RATE_MS,
-                    dest="descent_rate",
-                    help=f"descent rate m/s (default {config.SIM_DESCENT_RATE_MS})")
-
-    # Wind
-    ap.add_argument("--wind-lat",      type=float, default=config.SIM_WIND_DRIFT_LAT,
-                    dest="wind_lat",
-                    help="northward drift rate deg/s")
-    ap.add_argument("--wind-lon",      type=float, default=config.SIM_WIND_DRIFT_LON,
-                    dest="wind_lon",
-                    help="eastward drift rate deg/s")
-
-    # Battery
-    ap.add_argument("--batt-start",    type=float, default=config.SIM_BATT_START_V,
-                    dest="batt_start",
-                    help=f"initial battery voltage V (default {config.SIM_BATT_START_V})")
-    ap.add_argument("--batt-drain",    type=float, default=config.SIM_BATT_DRAIN_PER_PKT,
-                    dest="batt_drain",
-                    help="V drained per packet")
-
-    # Environment
-    ap.add_argument("--pressure-sl",   type=float, default=config.SIM_PRESSURE_SL_PA,
-                    dest="pressure_sl",
-                    help=f"sea-level pressure Pa (default {config.SIM_PRESSURE_SL_PA})")
-    ap.add_argument("--temp-sl",       type=float, default=config.SIM_TEMP_SL_C,
-                    dest="temp_sl",
-                    help=f"surface temperature °C (default {config.SIM_TEMP_SL_C})")
-    ap.add_argument("--temp-lapse",    type=float, default=config.SIM_TEMP_LAPSE,
-                    dest="temp_lapse",
-                    help="temperature lapse rate °C/m")
-    ap.add_argument("--hum-sl",        type=int,   default=config.SIM_HUM_SL,
-                    dest="hum_sl",
-                    help="surface humidity %%")
-    ap.add_argument("--hum-lapse",     type=float, default=config.SIM_HUM_LAPSE,
-                    dest="hum_lapse",
-                    help="humidity lapse %%/m")
-    ap.add_argument("--gas-min",       type=int,   default=config.SIM_GAS_ADC_MIN,
-                    dest="gas_min")
-    ap.add_argument("--gas-max",       type=int,   default=config.SIM_GAS_ADC_MAX,
-                    dest="gas_max")
-
-    # Fault injection
-    ap.add_argument("--drop",          type=float, default=0.0,
-                    help="packet drop probability 0-1")
-    ap.add_argument("--corrupt",       type=float, default=0.0,
-                    help="packet corruption probability 0-1")
-    ap.add_argument("--pause",         type=float, default=0.0,
-                    help="seconds to pause mid-flight (NO LINK test)")
-    ap.add_argument("--jitter",        type=float, default=0.05,
-                    help="max extra delay between packets s")
-
-    # Transmit rate
-    ap.add_argument("--hz",            type=float, default=4.0,
-                    help="simulated transmit rate Hz")
-
-    # I/O
-    ap.add_argument("--log",           type=str,   default=None,
-                    help="also write output to log file")
-    ap.add_argument("--replay",        type=str,   default=None,
-                    help="replay a raw log file at real-time speed")
+    for flag, typ, attr, help_fmt in _PROFILE_ARGS:
+        d = getattr(config, attr)
+        ap.add_argument(flag, type=typ, default=d,
+                        help=help_fmt.format(d=d) if "{d}" in help_fmt else help_fmt)
+    ap.add_argument("--drop",    type=float, default=0.0, help="packet drop probability 0-1")
+    ap.add_argument("--corrupt", type=float, default=0.0, help="packet corruption probability 0-1")
+    ap.add_argument("--pause",   type=float, default=0.0, help="seconds to pause mid-flight (NO LINK test)")
+    ap.add_argument("--jitter",  type=float, default=0.05, help="max extra delay between packets s")
+    ap.add_argument("--hz",      type=float, default=4.0, help="simulated transmit rate Hz")
+    ap.add_argument("--log",     type=str,   default=None, help="also write output to log file")
+    ap.add_argument("--replay",  type=str,   default=None, help="replay a raw log file at real-time speed")
     return ap
 
 
 # ── Main ──────────────────────────────────────────────────────
 def main():
     args = make_parser().parse_args()
-
     if args.replay:
         _replay(args.replay)
         return
 
-    log_fh     = open(args.log, "w", buffering=1) if args.log else None
-    pause_done = False
-    seq        = 0
-    t_boot_ms  = 0
+    log_fh    = open(args.log, "w", buffering=1) if args.log else None
+    pause_done, seq, t_boot_ms = False, 0, 0
+
+    # During descent emit 1 packet per second regardless of --hz.
+    # We still tick the physics at full rate so the flight model stays accurate;
+    # we just skip transmission on most ticks.
+    descent_emit_every = max(1, round(args.hz / 1.0))  # e.g. hz=4 → emit every 4th tick
+    descent_tick = 0
 
     try:
         for step in flight_profile(
-            apogee_m     = args.apogee,
-            ascent_rate  = args.ascent_rate,
-            descent_rate = args.descent_rate,
-            lat0         = args.lat,
-            lon0         = args.lon,
-            wind_lat     = args.wind_lat,
-            wind_lon     = args.wind_lon,
-            hz           = args.hz,
+            args.apogee, args.ascent_rate, args.descent_rate,
+            args.lat, args.lon, args.wind_lat, args.wind_lon, args.hz,
         ):
+            # During descent, only transmit every descent_emit_every ticks
+            if step["state"] == 3:
+                descent_tick += 1
+                if descent_tick % descent_emit_every != 0:
+                    t_boot_ms += int(1000 / args.hz)
+                    continue
+            else:
+                descent_tick = 0  # reset counter outside descent
+
             # NO LINK pause — once during descent
-            if args.pause > 0 and step["state"] == 3 and not pause_done and seq > 10:
+            if args.pause > 0 and not pause_done and step["state"] == 3 and seq > 10:
                 sys.stderr.write(f"[sim] PAUSING {args.pause:.1f}s (NO LINK test)\n")
                 time.sleep(args.pause)
                 pause_done = True
 
             # Derive environment from altitude
-            alt  = step["alt"]
-            batt = max(
-                config.BATT_MIN_V,
-                args.batt_start - seq * args.batt_drain,
-            )
-            temp = args.temp_sl - alt * args.temp_lapse
-            hum  = max(0, min(100, int(args.hum_sl - alt * args.hum_lapse)))
-            # Barometric formula: P = P0 * exp(-alt / H)  where H ≈ 8500 m
-            pressure = int(args.pressure_sl * math.exp(-alt / 8500.0))
+            alt      = step["alt"]
+            batt     = max(config.BATT_MIN_V, args.batt_start - seq * args.batt_drain)
+            temp     = args.temp_sl - alt * args.temp_lapse
+            hum      = max(0, min(100, int(args.hum_sl - alt * args.hum_lapse)))
+            pressure = int(args.pressure_sl * math.exp(-alt / 8500.0))  # P = P0·e^(−alt/H)
             gas      = random.randint(args.gas_min, args.gas_max)
 
             line = encode_packet(
-                seq      = seq & 0xFFFF,
-                t_ms     = t_boot_ms,
-                lat      = step["lat"],
-                lon      = step["lon"],
-                alt_baro = alt,
-                alt_gps  = alt + random.uniform(-1, 1),
-                velocity = step["vel"],
-                ax       = step["ax"],
-                ay       = step["ay"],
-                az       = step["az"],
-                gx       = random.gauss(0, 0.5),
-                gy       = random.gauss(0, 0.5),
-                gz       = random.gauss(0, 0.5),
-                batt     = batt,
-                temp     = temp,
-                hum      = hum,
-                gas      = gas,
-                pressure = pressure,
-                sats     = 9 if step["state"] >= 1 else 0,
-                state    = step["state"],
-                rssi     = random.randint(-95, -70),
-                snr      = round(random.uniform(5.0, 12.0), 1),
+                seq=seq & 0xFFFF, t_ms=t_boot_ms,
+                lat=step["lat"], lon=step["lon"],
+                alt_baro=alt, alt_gps=alt + random.uniform(-1, 1),
+                velocity=step["vel"],
+                ax=step["ax"], ay=step["ay"], az=step["az"],
+                gx=random.gauss(0, 0.5), gy=random.gauss(0, 0.5), gz=random.gauss(0, 0.5),
+                batt=batt, temp=temp, hum=hum, gas=gas, pressure=pressure,
+                sats=9 if step["state"] >= 1 else 0,
+                state=step["state"],
+                rssi=random.randint(-95, -70),
+                snr=round(random.uniform(5.0, 12.0), 1),
             )
 
-            # Drop fault
             if random.random() < args.drop:
-                sys.stderr.write(f"[sim] DROP seq={seq}\n")
-                seq       += 1
-                t_boot_ms += int(1000 / args.hz)
-                continue
+                sys.stderr.write(f"[sim] DROP seq={seq}\n")   # silent drop — no sleep, no output
+            else:
+                if random.random() < args.corrupt:
+                    sys.stderr.write(f"[sim] CORRUPT seq={seq}\n")
+                    line = maybe_corrupt(line)
+                print(line, flush=True)
+                if log_fh:
+                    log_fh.write(line + "\n")
+                    log_fh.flush()
+                time.sleep((1.0 / args.hz) + random.uniform(0, args.jitter))
 
-            # Corrupt fault
-            if random.random() < args.corrupt:
-                sys.stderr.write(f"[sim] CORRUPT seq={seq}\n")
-                line = maybe_corrupt(line)
-
-            print(line, flush=True)
-            if log_fh:
-                log_fh.write(line + "\n")
-                log_fh.flush()
-
-            seq       += 1
+            seq += 1
             t_boot_ms += int(1000 / args.hz)
-
-            delay = (1.0 / args.hz) + random.uniform(0, args.jitter)
-            time.sleep(delay)
 
     except KeyboardInterrupt:
         pass
@@ -308,20 +237,19 @@ def _replay(path: str):
     from decoder import decode_line, DecodeError
     prev_t_ms = None
     with open(path) as fh:
-        for raw_line in fh:
-            raw_line = raw_line.rstrip()
-            if not raw_line:
+        for raw in fh:
+            raw = raw.rstrip()
+            if not raw:
                 continue
             try:
-                p = decode_line(raw_line)
-                if prev_t_ms is not None:
-                    gap = (p.t_ms - prev_t_ms) / 1000.0
-                    if 0 < gap < 5.0:
-                        time.sleep(gap)
+                p = decode_line(raw)
+                gap = (p.t_ms - prev_t_ms) / 1000.0 if prev_t_ms is not None else 0.0
+                if 0 < gap < 5.0:
+                    time.sleep(gap)
                 prev_t_ms = p.t_ms
             except DecodeError:
                 pass
-            print(raw_line, flush=True)
+            print(raw, flush=True)
 
 
 if __name__ == "__main__":

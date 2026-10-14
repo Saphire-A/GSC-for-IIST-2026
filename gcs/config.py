@@ -76,8 +76,8 @@ ACCEL_AZ_DEVIATION_G   = 0.3       # |az| deviation from 1g above this → highl
 # ─────────────────────────────────────────────────────────────
 # SIMULATION defaults  (all overridable via CLI args)
 # ─────────────────────────────────────────────────────────────
-SIM_LAT0            = 28.6139      # degrees — launch site latitude
-SIM_LON0            = 77.2090      # degrees — launch site longitude
+SIM_LAT0            = 28.6139      # degrees — launch site latitude (default)
+SIM_LON0            = 77.2090      # degrees — launch site longitude (default)
 SIM_APOGEE_M        = 100.0        # metres — target apogee
 SIM_ASCENT_RATE_MS  = 50.0         # m/s — compressed ascent for demo
 SIM_DESCENT_RATE_MS = 5.0          # m/s — terminal velocity under chute
@@ -90,8 +90,8 @@ SIM_HUM_SL          = 60           # % — surface humidity
 SIM_HUM_LAPSE       = 0.1          # %/m — humidity drop with altitude
 SIM_GAS_ADC_MIN     = 400          # raw ADC — gas sensor range low
 SIM_GAS_ADC_MAX     = 600          # raw ADC — gas sensor range high
-SIM_WIND_DRIFT_LAT  = 1e-5         # deg/s — northward drift rate
-SIM_WIND_DRIFT_LON  = 5e-6         # deg/s — eastward drift rate
+SIM_WIND_DRIFT_LAT  = 2.0          # m/s — northward drift during descent
+SIM_WIND_DRIFT_LON  = 3.0          # m/s — eastward drift during descent
 
 # ─────────────────────────────────────────────────────────────
 # GCS server defaults
