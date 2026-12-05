@@ -1,33 +1,26 @@
 // ============================================================
 //  CanSat Ground Bridge firmware
 //
-//  Board: ESP32 DevKit (or TTGO LoRa32 / Heltec — see pin block)
+//  Two jobs:
+//  1. Receive LoRa packets from CanSat → forward as $HEX,RSSI,SNR\n
+//  2. Read own GPS module → send position as #GS:lat,lon,alt,sats\n
 //
-//  Job: receive every LoRa packet and forward it to the PC
-//  over USB-Serial as a single ASCII line:
+//  The GCS parses both line types:
+//    '$'  → LoRa telemetry  packet (decoded by decoder.py)
+//    '#GS' → ground station GPS position (stored by server.py)
 //
-//      $<HEX>,<RSSI>,<SNR>\n
-//
-//  The Python GCS (server.py + decoder.py) does all decoding.
-//  This sketch contains zero mission logic — nothing to debug
-//  or brick at the competition.
-//
-//  ── HOW TO USE ────────────────────────────────────────────
-//  1. Edit the PIN MAP section below to match your wiring.
-//  2. Edit the LORA CONFIG section to match the CanSat.
-//  3. Flash, open a serial monitor at BAUD_RATE to verify.
-//  4. Start the Python GCS: python server.py --port COMX
+//  ── PIN MAP ───────────────────────────────────────────────
+//  Change ONLY the two blocks below if your board differs.
+//  Values must match cansat_packet.h GS_GPS_* defines.
 // ============================================================
 
 #include <SPI.h>
 #include <LoRa.h>
+#include <HardwareSerial.h>
+#include <TinyGPS++.h>         // install via Arduino Library Manager
 
 // ============================================================
-//  PIN MAP — Ground bridge ESP32
-//
-//  Default is TTGO LoRa32 v2.1 pinout.
-//  Change ONLY this block if your board differs.
-//  These must also match config.py GROUND_PIN_* values.
+//  PIN MAP — LoRa (TTGO LoRa32 v2.1 default)
 // ============================================================
 #define PIN_LORA_SCK    5
 #define PIN_LORA_MISO  19
@@ -35,39 +28,56 @@
 #define PIN_LORA_CS    18
 #define PIN_LORA_RST   23
 #define PIN_LORA_DIO0  26
-#define PIN_LED        25   // onboard LED for RX indication
+#define PIN_LED        25
 
 // ============================================================
-//  LORA CONFIG — must match cansat_packet.h and config.py
+//  PIN MAP — Ground station GPS module (e.g. NEO-6M / NEO-8M)
+//  Connect GPS TX → ESP32 GPIO 16 (RX2)
+//  Connect GPS RX → ESP32 GPIO 17 (TX2)  [optional]
+//  Connect GPS VCC → 3.3 V, GPS GND → GND
 // ============================================================
-#define LORA_FREQ      433.0e6   // Hz — 433 MHz
-#define LORA_SF        7         // spreading factor
-#define LORA_BW        250e3     // Hz — bandwidth
-#define LORA_CR        5         // coding rate 4/5
+#define GS_GPS_RX_PIN  16    // must match cansat_packet.h GS_GPS_RX_PIN
+#define GS_GPS_TX_PIN  17    // must match cansat_packet.h GS_GPS_TX_PIN
+#define GS_GPS_BAUD    9600
+
+// ============================================================
+//  LORA CONFIG — must match CanSat firmware and config.py
+// ============================================================
+#define LORA_FREQ      433.0e6
+#define LORA_SF        7
+#define LORA_BW        250e3
+#define LORA_CR        5
 #define LORA_PREAMBLE  8
-#define LORA_TXPOW     17        // dBm (irrelevant for RX-only, but set anyway)
+#define LORA_TXPOW     17
 
 // ============================================================
 //  SERIAL
 // ============================================================
-#define BAUD_RATE      115200
+#define BAUD_RATE          115200
+#define GS_REPORT_INTERVAL 2000   // ms between GS position reports
 
+// ── Objects ──────────────────────────────────────────────────
+TinyGPSPlus  gps;
+HardwareSerial gpsSerial(2);   // UART2 on ESP32
+unsigned long lastGsReport = 0;
 
 // ── setup ────────────────────────────────────────────────────
 void setup() {
     Serial.begin(BAUD_RATE);
-    while (!Serial);   // wait for PC to open the port
+    while (!Serial);
 
     pinMode(PIN_LED, OUTPUT);
     digitalWrite(PIN_LED, LOW);
 
-    // Initialise SPI with our pin map
+    // Initialise GPS serial (UART2)
+    gpsSerial.begin(GS_GPS_BAUD, SERIAL_8N1, GS_GPS_RX_PIN, GS_GPS_TX_PIN);
+
+    // Initialise LoRa
     SPI.begin(PIN_LORA_SCK, PIN_LORA_MISO, PIN_LORA_MOSI, PIN_LORA_CS);
     LoRa.setPins(PIN_LORA_CS, PIN_LORA_RST, PIN_LORA_DIO0);
 
     if (!LoRa.begin(LORA_FREQ)) {
         Serial.println("#ERR:LORA_INIT");
-        // Blink fast and halt — operator will see the LED
         while (true) {
             digitalWrite(PIN_LED, !digitalRead(PIN_LED));
             delay(100);
@@ -78,26 +88,50 @@ void setup() {
     LoRa.setSignalBandwidth(LORA_BW);
     LoRa.setCodingRate4(LORA_CR);
     LoRa.setPreambleLength(LORA_PREAMBLE);
-    LoRa.enableCrc();         // reject hardware-CRC failures before forwarding
+    LoRa.enableCrc();
     LoRa.setTxPower(LORA_TXPOW);
 
     Serial.println("#BRIDGE_READY");
 }
 
-
 // ── loop ─────────────────────────────────────────────────────
 void loop() {
-    int pkt_len = LoRa.parsePacket();
-    if (pkt_len == 0) return;
 
-    digitalWrite(PIN_LED, HIGH);
-
-    // Format: $<HEX>,<RSSI>,<SNR>\n
-    Serial.print('$');
-    while (LoRa.available()) {
-        Serial.printf("%02X", (uint8_t)LoRa.read());
+    // ── 1. Feed GPS bytes into TinyGPS++ ─────────────────────
+    while (gpsSerial.available()) {
+        gps.encode(gpsSerial.read());
     }
-    Serial.printf(",%d,%.1f\n", LoRa.packetRssi(), LoRa.packetSnr());
 
-    digitalWrite(PIN_LED, LOW);
+    // ── 2. Forward LoRa packets ───────────────────────────────
+    int pkt_len = LoRa.parsePacket();
+    if (pkt_len > 0) {
+        digitalWrite(PIN_LED, HIGH);
+        Serial.print('$');
+        while (LoRa.available()) {
+            Serial.printf("%02X", (uint8_t)LoRa.read());
+        }
+        Serial.printf(",%d,%.1f\n", LoRa.packetRssi(), LoRa.packetSnr());
+        digitalWrite(PIN_LED, LOW);
+    }
+
+    // ── 3. Report GS GPS position every GS_REPORT_INTERVAL ms ─
+    unsigned long now = millis();
+    if (now - lastGsReport >= GS_REPORT_INTERVAL) {
+        lastGsReport = now;
+
+        if (gps.location.isValid() && gps.location.isUpdated()) {
+            // Full fix — send real coordinates
+            Serial.printf("#GS:%.7f,%.7f,%.1f,%d\n",
+                gps.location.lat(),
+                gps.location.lng(),
+                gps.altitude.isValid() ? gps.altitude.meters() : 0.0,
+                gps.satellites.isValid() ? (int)gps.satellites.value() : 0
+            );
+        } else {
+            // No fix yet — report status so GCS knows GPS is present but acquiring
+            Serial.printf("#GS_NOFIX:%d\n",
+                gps.satellites.isValid() ? (int)gps.satellites.value() : 0
+            );
+        }
+    }
 }

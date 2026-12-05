@@ -11,6 +11,7 @@ Usage
 
 import argparse
 import asyncio
+import csv
 import json
 import logging
 import os
@@ -40,9 +41,49 @@ logging.basicConfig(
 )
 log = logging.getLogger("server")
 
+# ── CSV logger ────────────────────────────────────────────────
+CSV_FIELDS = [
+    "seq", "t_ms",
+    "lat", "lon", "alt_baro", "alt_gps",
+    "velocity",
+    "ax", "ay", "az",
+    "gx", "gy", "gz",
+    "batt", "temp", "hum", "gas", "pressure",
+    "sats", "state", "state_name",
+    "rssi", "snr",
+    "packets_rx", "packets_bad", "packets_lost", "loss_pct",
+]
+
+class CsvLogger:
+    """Writes one decoded packet per row to a timestamped CSV file."""
+
+    def __init__(self, log_dir: str = "logs"):
+        from datetime import datetime, timezone
+        self._dir = Path(log_dir)
+        self._dir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        self._path = self._dir / f"flight_{ts}.csv"
+        self._fh   = self._path.open("w", newline="", buffering=1)
+        self._writer = csv.DictWriter(self._fh, fieldnames=CSV_FIELDS)
+        self._writer.writeheader()
+        log.info("CSV log: %s", self._path)
+
+    def write(self, row: dict):
+        # Only keep the fields we care about (drop link_ok and ws-only fields)
+        self._writer.writerow({k: row[k] for k in CSV_FIELDS if k in row})
+
+    def close(self):
+        self._fh.close()
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+
 # ── Shared pipeline objects (module-level singletons) ─────────
 link_state = LinkState()
 pkt_queue: queue.Queue = queue.Queue(maxsize=512)
+csv_logger: CsvLogger | None = None   # created in lifespan
 ground_station_coords: dict | None = None  # {lat, lon} from frontend geolocation
 simulator_process: subprocess.Popen | None = None  # Track simulator process
 simulator_lock = threading.Lock()  # Protect simulator restart
@@ -163,7 +204,12 @@ async def _broadcast_loop():
                 break
 
             snap    = link_state.snapshot()
-            payload = json.dumps(packet_to_dict(pkt, snap))
+            row     = packet_to_dict(pkt, snap)
+            payload = json.dumps(row)
+
+            # ── CSV log ───────────────────────────────────────
+            if csv_logger is not None:
+                csv_logger.write(row)
 
             dead = set()
             with _clients_lock:
@@ -393,10 +439,11 @@ def _start_replay(path: str, raw_logger: RawLogger):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _runtime_mode
+    global _runtime_mode, csv_logger
     # ── Startup ──────────────────────────────────────────────
     args       = _get_args()
     raw_logger = RawLogger("logs")
+    csv_logger = CsvLogger("logs")
 
     if args.port:
         _runtime_mode = "hardware"
@@ -431,6 +478,8 @@ async def lifespan(app: FastAPI):
     heartbeat_task.cancel()
     gs_task.cancel()
     raw_logger.close()
+    if csv_logger is not None:
+        csv_logger.close()
     log.info("GCS stopped")
 
 

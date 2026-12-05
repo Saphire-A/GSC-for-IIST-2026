@@ -122,3 +122,27 @@ inline void cansat_seal(CansatPacket *pkt) {
 inline bool cansat_verify(const CansatPacket *pkt) {
     return cansat_crc16((const uint8_t *)pkt, CANSAT_PACKET_LEN - 2) == pkt->crc16;
 }
+
+// ============================================================
+//  GROUND STATION GPS — sideband message
+//
+//  The ground bridge ESP32 periodically sends its own GPS
+//  position over USB-Serial in a plain text line so the GCS
+//  can display the operator's position on the map.
+//
+//  Format (NOT hex-encoded, plain ASCII):
+//      #GS:<lat>,<lon>,<alt>,<sats>\n
+//  Example:
+//      #GS:28.614200,77.209100,210.5,8\n
+//
+//  The '#' prefix means server.py treats it as a metadata line
+//  (not a LoRa packet) so the decoder never sees it.
+//  server.py parses it and stores the GS position separately.
+//
+//  PIN MAP — ground bridge GPS module (e.g. NEO-6M / NEO-8M)
+//  Connect to a second hardware UART on the ground ESP32.
+// ============================================================
+#define GS_GPS_RX_PIN   16   // ESP32 RX2 ← GPS TX
+#define GS_GPS_TX_PIN   17   // ESP32 TX2 → GPS RX (optional)
+#define GS_GPS_BAUD     9600
+#define GS_GPS_INTERVAL_MS  2000   // send GS position every 2 s
